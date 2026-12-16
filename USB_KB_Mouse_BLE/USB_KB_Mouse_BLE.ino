@@ -469,9 +469,11 @@ void setup() {
   compositeHID.addDevice(gamepad);
   compositeHID.begin();
 
-    // Register EspUsbHost 2.11.1 event callbacks
+      // Register EspUsbHost 2.11.1 event callbacks
   usbHost.onKeyboard([](const auto& event) {
-    processKeyboardReport(event.modifiers, event.keycode);
+    uint8_t keys[6] = {0};
+    if (event.pressed) keys[0] = event.keycode;
+    processKeyboardReport(event.modifiers, keys);
   });
 
   usbHost.onMouse([](const auto& event) {
