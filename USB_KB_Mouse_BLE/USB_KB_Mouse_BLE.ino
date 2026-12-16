@@ -1,15 +1,22 @@
 #include <LovyanGFX.hpp>
-#include <EspUsbHost.h>
 #include <BleConnectionStatus.h>
 #include <BleCompositeHID.h>
 #include <KeyboardDevice.h>
 #include <MouseDevice.h>
+#include <NimBLEDevice.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_mac.h"
 
-extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
+extern "C" {
+#include "usb/usb_host.h"
+#include "usb/hid_host.h"
+#include "usb/hid_usage_keyboard.h"
+#include "usb/hid_usage_mouse.h"
+
+int lwip_hook_ip6_input(void *pbuf, void *netif) {
   return 0;
+}
 }
 
 class LGFX : public lgfx::LGFX_Device {
@@ -55,20 +62,17 @@ public:
 
 LGFX tft;
 
-// Pure Keyboard + Mouse Composite BLE (Preserves real WASD / Shift / Ctrl keys on Android)
 BleCompositeHID compositeHID("ESP32 KB & Mouse", "Espressif", 100);
 KeyboardDevice* keyboard;
 MouseDevice* mouse;
-EspUsbHost usbHost;
 
-// Shared PS1 + Sega Pins
-const byte PIN_PSX_DAT  = 15; // Also Sega Pin 1 (White - Up / Z)
-const byte PIN_PSX_CMD  = 16; // Also Sega Pin 2 (Blue - Down / Y)
-const byte PIN_PSX_ATT  = 17; // Also Sega Pin 3 (Green - Left / X)
-const byte PIN_PSX_CLK  = 18; // Also Sega Pin 4 (Brown - Right / Mode)
-const byte PIN_SEGA_BA  = 7;  // Sega Pin 6 (Orange - B / A)
-const byte PIN_SEGA_SEL = 5;  // Sega Pin 7 (Red - SELECT Mux)
-const byte PIN_SEGA_CS  = 6;  // Sega Pin 9 (Grey - C / Start)
+const byte PIN_PSX_DAT  = 15;
+const byte PIN_PSX_CMD  = 16;
+const byte PIN_PSX_ATT  = 17;
+const byte PIN_PSX_CLK  = 18;
+const byte PIN_SEGA_BA  = 7;
+const byte PIN_SEGA_SEL = 5;
+const byte PIN_SEGA_CS  = 6;
 
 uint8_t psxData[9];
 uint16_t btnCurr = 0;
@@ -76,7 +80,7 @@ uint16_t btnPrev = 0;
 uint32_t btnCurr32 = 0;
 uint32_t btnPrev32 = 0;
 uint32_t padSentMask32 = 0;
-int padType = 0; // 0 = None, 1 = PS1 / Wireless, 2 = Sega 6-Button
+int padType = 0;
 int lastPadType = -1;
 
 #define BTN_SELECT   (1UL << 0)
@@ -100,7 +104,7 @@ int lastPadType = -1;
 #define BTN_RS_LEFT  (1UL << 18)
 #define BTN_RS_RIGHT (1UL << 19)
 
-bool usbActive = false;
+volatile bool usbActive = false;
 bool lastUsbActive = false;
 bool lastBleConn = false;
 bool screenSleeping = false;
@@ -108,7 +112,9 @@ bool manualWake = false;
 unsigned long wakeTimer = 0;
 uint8_t prevKeys[6] = {0};
 uint8_t prevMod = 0;
-
+uint8_t prevMouseButtons = 0;
+volatile bool screenToggleRequested = false;
+volatile bool menuReturnRequested = false;
 void returnToBootMenu() {
   const esp_partition_t* bootMenu = esp_partition_find_first(
       ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "boot-menu");
@@ -149,7 +155,7 @@ void drawStatusScreen(bool keepAwake) {
 
   tft.setCursor(18, 80);
   tft.setTextColor(usbActive ? TFT_GREEN : TFT_CYAN, TFT_BLACK);
-  tft.println(usbActive ? "P1 : USB KB & MOUSE ON" : "P1 : USB Hub Ready");
+  tft.println(usbActive ? "P1 : USB HUB / HID ON" : "P1 : USB Hub Ready");
 
   tft.setCursor(18, 110);
   if (padType == 1) {
@@ -189,50 +195,69 @@ void toggleScreenManual() {
   }
 }
 
-uint8_t prevMouseButtons = 0;
-
-void handleSingleKeyEvent(uint8_t modifiers, uint8_t keycode, bool pressed) {
+void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
   usbActive = true;
-  bool ctrl = (modifiers & 0x11) != 0;
-  bool alt  = (modifiers & 0x44) != 0;
+  bool ctrl = (modifier & 0x11) != 0;
+  bool alt  = (modifier & 0x44) != 0;
 
-  if (pressed) {
-    // Ctrl + Alt + Esc -> Return to Boot Menu
-    if (ctrl && alt && keycode == 0x29) {
-      keyboard->resetKeys();
-      returnToBootMenu();
+  for (int i = 0; i < 6; i++) {
+    uint8_t code = keycode[i];
+    if (code == 0) continue;
+    bool wasHeld = false;
+    for (int j = 0; j < 6; j++) {
+      if (prevKeys[j] == code) { wasHeld = true; break; }
     }
-    // Scroll Lock (0x47) -> Toggle Screen On/Off
-    if (keycode == 0x47) {
-      toggleScreenManual();
-      return;
+    if (!wasHeld) {
+      if (ctrl && alt && code == 0x29) {
+        menuReturnRequested = true;
+      }
+      if (code == 0x47) {
+        screenToggleRequested = true;
+      }
     }
   }
 
-  if (!compositeHID.isConnected()) return;
+  if (!compositeHID.isConnected()) {
+    memcpy(prevKeys, keycode, 6);
+    prevMod = modifier;
+    return;
+  }
 
-  // Sync Modifiers (Ctrl, Shift, Alt, GUI) only when changed
   for (int i = 0; i < 8; i++) {
     uint8_t bit = (1 << i);
-    bool nowOn  = (modifiers & bit) != 0;
+    bool nowOn  = (modifier & bit) != 0;
     bool prevOn = (prevMod & bit) != 0;
     if (nowOn && !prevOn) keyboard->modifierKeyPress(bit);
     else if (!nowOn && prevOn) keyboard->modifierKeyRelease(bit);
   }
-  prevMod = modifiers;
+  prevMod = modifier;
 
-  // Press or release ONLY the specific key that changed (full multi-key rollover!)
-  if (keycode != 0 && keycode != 0x47) {
-    if (pressed) keyboard->keyPress(keycode);
-    else         keyboard->keyRelease(keycode);
+  for (int i = 0; i < 6; i++) {
+    uint8_t oldCode = prevKeys[i];
+    if (oldCode == 0 || oldCode == 0x47) continue;
+    bool stillHeld = false;
+    for (int j = 0; j < 6; j++) {
+      if (keycode[j] == oldCode) { stillHeld = true; break; }
+    }
+    if (!stillHeld) keyboard->keyRelease(oldCode);
   }
+
+  for (int i = 0; i < 6; i++) {
+    uint8_t newCode = keycode[i];
+    if (newCode == 0 || newCode == 0x47) continue;
+    bool wasHeld = false;
+    for (int j = 0; j < 6; j++) {
+      if (prevKeys[j] == newCode) { wasHeld = true; break; }
+    }
+    if (!wasHeld) keyboard->keyPress(newCode);
+  }
+  memcpy(prevKeys, keycode, 6);
 }
 
 void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   usbActive = true;
   if (!compositeHID.isConnected()) return;
 
-  // Only send button press/release when button state actually changes (eliminates phantom right-clicks)
   uint8_t changed = buttons ^ prevMouseButtons;
   if (changed & 0x01) {
     if (buttons & 0x01) mouse->mousePress(MOUSE_LOGICAL_LEFT_BUTTON);
@@ -256,6 +281,95 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   }
   mouse->sendMouseReport();
 }
+void hid_host_interface_callback(hid_host_device_handle_t hid_device_handle,
+                                 const hid_host_interface_event_t event,
+                                 void *arg) {
+  uint8_t data[64] = {0};
+  size_t data_length = 0;
+  hid_host_dev_params_t dev_params;
+  hid_host_device_get_params(hid_device_handle, &dev_params);
+
+  switch (event) {
+    case HID_HOST_INTERFACE_EVENT_INPUT_REPORT:
+      hid_host_device_get_raw_input_report_data(hid_device_handle, data, sizeof(data), &data_length);
+      if (dev_params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
+        if (dev_params.proto == HID_PROTOCOL_KEYBOARD && data_length >= 8) {
+          processKeyboardReport(data[0], &data[2]);
+        } else if (dev_params.proto == HID_PROTOCOL_MOUSE && data_length >= 3) {
+          int8_t wheel = 0;
+          if (data_length == 4) wheel = (int8_t)data[3];
+          else if (data_length >= 5) wheel = (int8_t)data[4];
+          processMouseReport(data[0], (int8_t)data[1], (int8_t)data[2], wheel);
+        }
+      } else {
+        if (data_length == 8) {
+          processKeyboardReport(data[0], &data[2]);
+        } else if (data_length >= 4 && data_length <= 7) {
+          int8_t wheel = (data_length == 4) ? (int8_t)data[3] : (int8_t)data[data_length - 1];
+          processMouseReport(data[0], (int8_t)data[1], (int8_t)data[2], wheel);
+        }
+      }
+      break;
+
+    case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
+      hid_host_device_close(hid_device_handle);
+      break;
+
+    default:
+      break;
+  }
+}
+
+void hid_host_device_event(hid_host_device_handle_t hid_device_handle,
+                           const hid_host_driver_event_t event,
+                           void *arg) {
+  if (event == HID_HOST_DRIVER_EVENT_CONNECTED) {
+    const hid_host_device_config_t dev_config = {
+      .callback = hid_host_interface_callback,
+      .callback_arg = NULL
+    };
+    if (hid_host_device_open(hid_device_handle, &dev_config) == ESP_OK) {
+      hid_host_dev_params_t dev_params;
+      if (hid_host_device_get_params(hid_device_handle, &dev_params) == ESP_OK) {
+        if (dev_params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
+          hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_BOOT);
+          if (dev_params.proto == HID_PROTOCOL_KEYBOARD) {
+            hid_class_request_set_idle(hid_device_handle, 0, 0);
+          }
+        }
+      }
+      hid_host_device_start(hid_device_handle);
+      usbActive = true;
+    }
+  }
+}
+
+void usb_lib_task(void *arg) {
+  while (true) {
+    uint32_t event_flags;
+    usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
+  }
+}
+
+void startNativeUsbHost() {
+  const usb_host_config_t host_config = {
+    .skip_phy_setup = false,
+    .intr_flags = ESP_INTR_FLAG_LEVEL1,
+  };
+  if (usb_host_install(&host_config) == ESP_OK) {
+    xTaskCreatePinnedToCore(usb_lib_task, "usb_lib", 4096, NULL, 2, NULL, 0);
+    const hid_host_driver_config_t hid_host_driver_config = {
+      .create_background_task = true,
+      .task_priority = 5,
+      .stack_size = 4096,
+      .core_id = 0,
+      .callback = hid_host_device_event,
+      .callback_arg = NULL
+    };
+    hid_host_install(&hid_host_driver_config);
+  }
+}
+
 void setPsxPinModes() {
   pinMode(PIN_PSX_DAT, INPUT_PULLUP);
   pinMode(PIN_PSX_CMD, OUTPUT);
@@ -294,7 +408,6 @@ byte psxTransfer(byte outByte) {
   delayMicroseconds(15);
   return inByte;
 }
-
 bool tryPsxPoll() {
   setPsxPinModes();
   delayMicroseconds(15);
@@ -318,13 +431,11 @@ bool tryPsxPoll() {
     btnCurr32 = rawBtn;
 
     if ((psxData[1] & 0xF0) == 0x70) {
-      // Left Analog Stick -> D-Pad (I, K, J, L)
       if (psxData[8] < 60)  btnCurr32 |= BTN_UP;
       if (psxData[8] > 195) btnCurr32 |= BTN_DOWN;
       if (psxData[7] < 60)  btnCurr32 |= BTN_LEFT;
       if (psxData[7] > 195) btnCurr32 |= BTN_RIGHT;
 
-      // Right Analog Stick -> Dedicated Keys (7, 8, 9, 0)
       if (psxData[6] < 60)  btnCurr32 |= BTN_RS_UP;
       if (psxData[6] > 195) btnCurr32 |= BTN_RS_DOWN;
       if (psxData[5] < 60)  btnCurr32 |= BTN_RS_LEFT;
@@ -405,33 +516,32 @@ int pollController() {
 bool btnPressed(uint16_t mask) { return (btnCurr & mask) != 0; }
 bool btnJustPressed(uint16_t mask) { return (btnCurr & mask) && !(btnPrev & mask); }
 
-// Maps all 16 PS1/Sega buttons + 4 Right Analog Stick directions to right-side keyboard HID keycodes
 struct PadKeyBind {
   uint32_t btnMask;
   uint8_t  hidKey;
 };
 
 const PadKeyBind p2Bindings[20] = {
-  { BTN_UP,       0x0C }, // 'i'
-  { BTN_DOWN,     0x0E }, // 'k'
-  { BTN_LEFT,     0x0D }, // 'j'
-  { BTN_RIGHT,    0x0F }, // 'l'
-  { BTN_CROSS,    0x33 }, // ';'  (PS1 Cross / Sega A)
-  { BTN_CIRCLE,   0x34 }, // '\'' (PS1 Circle / Sega B)
-  { BTN_SQUARE,   0x36 }, // ','  (PS1 Square / Sega C)
-  { BTN_TRIANGLE, 0x37 }, // '.'  (PS1 Triangle / Sega X)
-  { BTN_L1,       0x18 }, // 'u'  (PS1 L1 / Sega Y)
-  { BTN_R1,       0x12 }, // 'o'  (PS1 R1 / Sega Z)
-  { BTN_L2,       0x13 }, // 'p'  (PS1 L2)
-  { BTN_R2,       0x2F }, // '['  (PS1 R2)
-  { BTN_SELECT,   0x30 }, // ']'  (PS1 Select / Sega Mode)
-  { BTN_START,    0x11 }, // 'n'  (PS1 Start / Sega Start — works reliably in Android/RetroArch)
-  { BTN_L3,       0x38 }, // '/'  (PS1 L3)
-  { BTN_R3,       0x2E }, // '='  (PS1 R3)
-  { BTN_RS_UP,    0x24 }, // '7'  (PS1 Right Stick Up)
-  { BTN_RS_DOWN,  0x25 }, // '8'  (PS1 Right Stick Down)
-  { BTN_RS_LEFT,  0x26 }, // '9'  (PS1 Right Stick Left)
-  { BTN_RS_RIGHT, 0x27 }  // '0'  (PS1 Right Stick Right)
+  { BTN_UP,       0x0C },
+  { BTN_DOWN,     0x0E },
+  { BTN_LEFT,     0x0D },
+  { BTN_RIGHT,    0x0F },
+  { BTN_CROSS,    0x33 },
+  { BTN_CIRCLE,   0x34 },
+  { BTN_SQUARE,   0x36 },
+  { BTN_TRIANGLE, 0x37 },
+  { BTN_L1,       0x18 },
+  { BTN_R1,       0x12 },
+  { BTN_L2,       0x13 },
+  { BTN_R2,       0x2F },
+  { BTN_SELECT,   0x30 },
+  { BTN_START,    0x11 },
+  { BTN_L3,       0x38 },
+  { BTN_R3,       0x2E },
+  { BTN_RS_UP,    0x24 },
+  { BTN_RS_DOWN,  0x25 },
+  { BTN_RS_LEFT,  0x26 },
+  { BTN_RS_RIGHT, 0x27 }
 };
 
 void syncPadAsPlayer2Keys(uint32_t activeMask) {
@@ -451,8 +561,6 @@ void syncPadAsPlayer2Keys(uint32_t activeMask) {
 }
 
 void setup() {
-  uint8_t customMac[6] = {0x02, 0x12, 0x34, 0x56, 0x78, 0x9A};
-
   tft.init();
   tft.setRotation(3);
 
@@ -471,21 +579,25 @@ void setup() {
   esp_iface_mac_addr_set(bleMac, ESP_MAC_BT);
 
   compositeHID.begin();
+  NimBLEDevice::setSecurityAuth(false, false, false);
 
-  usbHost.onKeyboard([](const auto& event) {
-    handleSingleKeyEvent(event.modifiers, event.keycode, event.pressed);
-  });
-
-  usbHost.onMouse([](const auto& event) {
-    processMouseReport(event.buttons, event.x, event.y, event.wheel);
-  });
-  
-  usbHost.begin();
+  startNativeUsbHost();
   pollController();
   drawStatusScreen(false);
 }
 
 void loop() {
+  if (menuReturnRequested) {
+    menuReturnRequested = false;
+    keyboard->resetKeys();
+    returnToBootMenu();
+  }
+
+  if (screenToggleRequested) {
+    screenToggleRequested = false;
+    toggleScreenManual();
+  }
+
   bool btNow = compositeHID.isConnected();
   if (btNow != lastBleConn || usbActive != lastUsbActive) {
     manualWake = false;
