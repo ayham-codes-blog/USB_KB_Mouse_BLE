@@ -1,1 +1,41 @@
+name: Build All-in-One USB & Pad BLE Binary
 
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 Core & Libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://github.io
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.1.1
+          arduino-cli lib install "LovyanGFX"
+          arduino-cli lib install "NimBLE-Arduino"
+          arduino-cli lib install "EspUsbHost"
+          mkdir -p ~/Arduino/libraries
+          git clone https://github.com ~/Arduino/libraries/ESP32-BLE-CompositeHID
+
+      - name: Compile All-in-One Binary
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi \
+            --output-dir ./build \
+            ./USB_KB_Mouse_BLE
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: USB_KB_Mouse_BLE
+          path: ./build/USB_KB_Mouse_BLE.ino.bin
