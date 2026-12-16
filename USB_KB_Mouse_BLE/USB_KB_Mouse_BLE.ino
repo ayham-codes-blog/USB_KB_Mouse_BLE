@@ -55,7 +55,7 @@ public:
 LGFX tft;
 
 // Pure Keyboard + Mouse Composite BLE (Preserves real WASD / Shift / Ctrl keys on Android)
-BleCompositeHID compositeHID("ESP32 Dual-Player KB/Mouse", "Espressif", 100);
+BleCompositeHID compositeHID("ESP32 KB & Mouse", "Espressif", 100);
 KeyboardDevice* keyboard;
 MouseDevice* mouse;
 EspUsbHost usbHost;
