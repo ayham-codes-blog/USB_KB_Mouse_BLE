@@ -7,6 +7,7 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_mac.h"
+#include <NimBLEDevice.h>
 
 extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
   return 0;
@@ -464,7 +465,7 @@ void syncPadAsPlayer2Keys(uint32_t activeMask) {
 }
 
 void setup() {
-  uint8_t customMac[6] = {0x32, 0xAE, 0xA4, 0x07, 0x0D, 0x77};
+  uint8_t customMac[6] = {0x02, 0x12, 0x34, 0x56, 0x78, 0x9A};
   esp_base_mac_addr_set(customMac);
 
   tft.init();
