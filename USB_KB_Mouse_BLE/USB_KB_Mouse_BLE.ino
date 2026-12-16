@@ -181,89 +181,105 @@ void toggleScreenManual() {
   }
 }
 
-class MyUsbHost : public EspUsbHost {
-public:
-  void onKeyboard(hid_keyboard_report_t report, hid_keyboard_report_t last_report) override {
-    usbActive = true;
-    bool ctrl = (report.modifier & 0x11) != 0;
-    bool alt  = (report.modifier & 0x44) != 0;
+void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
+  usbActive = true;
+  bool ctrl = (modifier & 0x11) != 0;
+  bool alt  = (modifier & 0x44) != 0;
 
-    // Check newly pressed keys for shortcuts
-    for (int i = 0; i < 6; i++) {
-      uint8_t code = report.keycode[i];
-      if (code == 0) continue;
-      bool wasHeld = false;
-      for (int j = 0; j < 6; j++) {
-        if (prevKeys[j] == code) { wasHeld = true; break; }
+  // Check newly pressed keys for shortcuts
+  for (int i = 0; i < 6; i++) {
+    uint8_t code = keycode[i];
+    if (code == 0) continue;
+    bool wasHeld = false;
+    for (int j = 0; j < 6; j++) {
+      if (prevKeys[j] == code) { wasHeld = true; break; }
+    }
+    if (!wasHeld) {
+      // Ctrl + Alt + Esc -> Return to Boot Menu
+      if (ctrl && alt && code == 0x29) {
+        keyboard->resetKeys();
+        returnToBootMenu();
       }
-      if (!wasHeld) {
-        // Ctrl + Alt + Esc -> Return to Boot Menu
-        if (ctrl && alt && code == 0x29) {
-          keyboard->resetKeys();
-          returnToBootMenu();
-        }
-        // Scroll Lock (0x47) -> Toggle Screen On/Off
-        if (code == 0x47) {
-          toggleScreenManual();
-        }
+      // Scroll Lock (0x47) -> Toggle Screen On/Off
+      if (code == 0x47) {
+        toggleScreenManual();
       }
     }
-
-    if (!compositeHID.isConnected()) {
-      memcpy(prevKeys, report.keycode, 6);
-      prevMod = report.modifier;
-      return;
-    }
-
-    // Sync Modifiers
-    for (int i = 0; i < 8; i++) {
-      uint8_t bit = (1 << i);
-      bool nowOn  = (report.modifier & bit);
-      bool prevOn = (prevMod & bit);
-      if (nowOn && !prevOn) keyboard->modifierKeyPress(bit);
-      else if (!nowOn && prevOn) keyboard->modifierKeyRelease(bit);
-    }
-    prevMod = report.modifier;
-
-    // Release old keys
-    for (int i = 0; i < 6; i++) {
-      uint8_t oldCode = prevKeys[i];
-      if (oldCode == 0 || oldCode == 0x47) continue;
-      bool stillHeld = false;
-      for (int j = 0; j < 6; j++) {
-        if (report.keycode[j] == oldCode) { stillHeld = true; break; }
-      }
-      if (!stillHeld) keyboard->keyRelease(oldCode);
-    }
-
-    // Press new keys
-    for (int i = 0; i < 6; i++) {
-      uint8_t newCode = report.keycode[i];
-      if (newCode == 0 || newCode == 0x47) continue;
-      bool wasHeld = false;
-      for (int j = 0; j < 6; j++) {
-        if (prevKeys[j] == newCode) { wasHeld = true; break; }
-      }
-      if (!wasHeld) keyboard->keyPress(newCode);
-    }
-    memcpy(prevKeys, report.keycode, 6);
   }
 
-  void onMouse(hid_mouse_report_t report, uint8_t last_report) override {
-    usbActive = true;
-    if (!compositeHID.isConnected()) return;
+  if (!compositeHID.isConnected()) {
+    memcpy(prevKeys, keycode, 6);
+    prevMod = modifier;
+    return;
+  }
 
-    if (report.buttons & MOUSE_LEFT)   mouse->mousePress(MOUSE_LOGICAL_LEFT_BUTTON);
-    else                               mouse->mouseRelease(MOUSE_LOGICAL_LEFT_BUTTON);
+  // Sync Modifiers
+  for (int i = 0; i < 8; i++) {
+    uint8_t bit = (1 << i);
+    bool nowOn  = (modifier & bit);
+    bool prevOn = (prevMod & bit);
+    if (nowOn && !prevOn) keyboard->modifierKeyPress(bit);
+    else if (!nowOn && prevOn) keyboard->modifierKeyRelease(bit);
+  }
+  prevMod = modifier;
 
-    if (report.buttons & MOUSE_RIGHT)  mouse->mousePress(MOUSE_LOGICAL_RIGHT_BUTTON);
-    else                               mouse->mouseRelease(MOUSE_LOGICAL_RIGHT_BUTTON);
+  // Release old keys
+  for (int i = 0; i < 6; i++) {
+    uint8_t oldCode = prevKeys[i];
+    if (oldCode == 0 || oldCode == 0x47) continue;
+    bool stillHeld = false;
+    for (int j = 0; j < 6; j++) {
+      if (keycode[j] == oldCode) { stillHeld = true; break; }
+    }
+    if (!stillHeld) keyboard->keyRelease(oldCode);
+  }
 
-    if (report.buttons & MOUSE_MIDDLE) mouse->mousePress(MOUSE_LOGICAL_MIDDLE_BUTTON);
-    else                               mouse->mouseRelease(MOUSE_LOGICAL_MIDDLE_BUTTON);
+  // Press new keys
+  for (int i = 0; i < 6; i++) {
+    uint8_t newCode = keycode[i];
+    if (newCode == 0 || newCode == 0x47) continue;
+    bool wasHeld = false;
+    for (int j = 0; j < 6; j++) {
+      if (prevKeys[j] == newCode) { wasHeld = true; break; }
+    }
+    if (!wasHeld) keyboard->keyPress(newCode);
+  }
+  memcpy(prevKeys, keycode, 6);
+}
 
-    if (report.x != 0 || report.y != 0 || report.wheel != 0) {
-      mouse->mouseMove(report.x, report.y, report.wheel, 0);
+void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
+  usbActive = true;
+  if (!compositeHID.isConnected()) return;
+
+  if (buttons & 0x01) mouse->mousePress(MOUSE_LOGICAL_LEFT_BUTTON);
+  else                mouse->mouseRelease(MOUSE_LOGICAL_LEFT_BUTTON);
+
+  if (buttons & 0x02) mouse->mousePress(MOUSE_LOGICAL_RIGHT_BUTTON);
+  else                mouse->mouseRelease(MOUSE_LOGICAL_RIGHT_BUTTON);
+
+  if (buttons & 0x04) mouse->mousePress(MOUSE_LOGICAL_OPTIONAL_BUTTON_1);
+  else                mouse->mouseRelease(MOUSE_LOGICAL_OPTIONAL_BUTTON_1);
+
+  if (dx != 0 || dy != 0 || wheel != 0) {
+    mouse->mouseMove(dx, dy, wheel, 0);
+  }
+}
+
+class MyUsbHost : public EspUsbHost {
+public:
+  void onReceive(const usb_transfer_t *transfer) override {
+    if (!transfer || !transfer->data_buffer || transfer->actual_num_bytes < 3) return;
+    const uint8_t *buf = transfer->data_buffer;
+    size_t len = transfer->actual_num_bytes;
+
+    // Standard 8-byte Boot Keyboard Report
+    if (len == 8) {
+      processKeyboardReport(buf[0], &buf[2]);
+    }
+    // Standard 3-to-7-byte Boot/HID Mouse Report (buttons, dx, dy, [wheel])
+    else if (len >= 3 && len <= 7) {
+      int8_t wheel = (len >= 4) ? (int8_t)buf[3] : 0;
+      processMouseReport(buf[0], (int8_t)buf[1], (int8_t)buf[2], wheel);
     }
   }
 };
@@ -472,9 +488,6 @@ void setup() {
 }
 
 void loop() {
-  // Run USB Host continuously at full speed (zero USB latency)
-  usbHost.task();
-
   bool btNow = compositeHID.isConnected();
   if (btNow != lastBleConn || usbActive != lastUsbActive) {
     manualWake = false;
@@ -486,7 +499,7 @@ void loop() {
     tft.setBrightness(0);
   }
 
-  // Poll PS1/Sega controller every 10ms (100Hz) without blocking USB
+  // Poll PS1/Sega controller every 10ms (100Hz)
   static unsigned long lastPadPoll = 0;
   if (millis() - lastPadPoll >= 10) {
     lastPadPoll = millis();
@@ -515,4 +528,5 @@ void loop() {
       }
     }
   }
+  delay(2);
 }
