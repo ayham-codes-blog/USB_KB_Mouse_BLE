@@ -6,6 +6,7 @@
 #include <MouseDevice.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_mac.h"
 
 extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
   return 0;
@@ -437,7 +438,7 @@ const PadKeyBind p2Bindings[20] = {
   { BTN_L2,       0x13 }, // 'p'  (PS1 L2)
   { BTN_R2,       0x2F }, // '['  (PS1 R2)
   { BTN_SELECT,   0x30 }, // ']'  (PS1 Select / Sega Mode)
-  { BTN_START,    0x31 }, // '\'  (PS1 Start / Sega Start)
+  { BTN_START,    0x11 }, // 'n'  (PS1 Start / Sega Start — works reliably in Android/RetroArch)
   { BTN_L3,       0x38 }, // '/'  (PS1 L3)
   { BTN_R3,       0x2E }, // '='  (PS1 R3)
   { BTN_RS_UP,    0x24 }, // '7'  (PS1 Right Stick Up)
@@ -478,6 +479,10 @@ void setup() {
 
   compositeHID.addDevice(keyboard);
   compositeHID.addDevice(mouse);
+
+  uint8_t bleMac[6] = {0x02, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E};
+  esp_iface_mac_addr_set(bleMac, ESP_MAC_BT);
+
   compositeHID.begin();
 
   usbHost.onKeyboard([](const auto& event) {
@@ -489,7 +494,7 @@ void setup() {
   usbHost.onMouse([](const auto& event) {
     processMouseReport(event.buttons, event.x, event.y, event.wheel);
   });
-
+  
   usbHost.begin();
   pollController();
   drawStatusScreen(false);
