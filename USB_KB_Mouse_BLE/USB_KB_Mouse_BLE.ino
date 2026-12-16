@@ -466,19 +466,6 @@ void setup() {
     processMouseReport(event.buttons, event.x, event.y, event.wheel);
   });
 
-  usbHost.onReceive([](const usb_transfer_t *transfer) {
-    if (wheelHandledByEvent || !transfer || !transfer->data_buffer || !compositeHID.isConnected()) return;
-    const uint8_t *buf = transfer->data_buffer;
-    int len = transfer->actual_num_bytes;
-    int8_t wheel = 0;
-    if (len == 5 || len == 6) wheel = (int8_t)buf[4];
-    else if (len == 7 || len == 8) wheel = (int8_t)buf[6];
-    if (wheel != 0) {
-      mouse->mouseMove(0, 0, wheel, 0);
-      mouse->sendMouseReport();
-    }
-  });
-
   usbHost.begin();
   pollController();
   drawStatusScreen(false);
