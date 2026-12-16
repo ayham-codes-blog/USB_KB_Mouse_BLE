@@ -189,78 +189,64 @@ void toggleScreenManual() {
   }
 }
 
-void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
+uint8_t prevMouseButtons = 0;
+
+void handleSingleKeyEvent(uint8_t modifiers, uint8_t keycode, bool pressed) {
   usbActive = true;
-  bool ctrl = (modifier & 0x11) != 0;
-  bool alt  = (modifier & 0x44) != 0;
+  bool ctrl = (modifiers & 0x11) != 0;
+  bool alt  = (modifiers & 0x44) != 0;
 
-  for (int i = 0; i < 6; i++) {
-    uint8_t code = keycode[i];
-    if (code == 0) continue;
-    bool wasHeld = false;
-    for (int j = 0; j < 6; j++) {
-      if (prevKeys[j] == code) { wasHeld = true; break; }
+  if (pressed) {
+    // Ctrl + Alt + Esc -> Return to Boot Menu
+    if (ctrl && alt && keycode == 0x29) {
+      keyboard->resetKeys();
+      returnToBootMenu();
     }
-    if (!wasHeld) {
-      if (ctrl && alt && code == 0x29) {
-        keyboard->resetKeys();
-        returnToBootMenu();
-      }
-      if (code == 0x47) {
-        toggleScreenManual();
-      }
+    // Scroll Lock (0x47) -> Toggle Screen On/Off
+    if (keycode == 0x47) {
+      toggleScreenManual();
+      return;
     }
   }
 
-  if (!compositeHID.isConnected()) {
-    memcpy(prevKeys, keycode, 6);
-    prevMod = modifier;
-    return;
-  }
+  if (!compositeHID.isConnected()) return;
 
+  // Sync Modifiers (Ctrl, Shift, Alt, GUI) only when changed
   for (int i = 0; i < 8; i++) {
     uint8_t bit = (1 << i);
-    bool nowOn  = (modifier & bit);
-    bool prevOn = (prevMod & bit);
+    bool nowOn  = (modifiers & bit) != 0;
+    bool prevOn = (prevMod & bit) != 0;
     if (nowOn && !prevOn) keyboard->modifierKeyPress(bit);
     else if (!nowOn && prevOn) keyboard->modifierKeyRelease(bit);
   }
-  prevMod = modifier;
+  prevMod = modifiers;
 
-  for (int i = 0; i < 6; i++) {
-    uint8_t oldCode = prevKeys[i];
-    if (oldCode == 0 || oldCode == 0x47) continue;
-    bool stillHeld = false;
-    for (int j = 0; j < 6; j++) {
-      if (keycode[j] == oldCode) { stillHeld = true; break; }
-    }
-    if (!stillHeld) keyboard->keyRelease(oldCode);
+  // Press or release ONLY the specific key that changed (full multi-key rollover!)
+  if (keycode != 0 && keycode != 0x47) {
+    if (pressed) keyboard->keyPress(keycode);
+    else         keyboard->keyRelease(keycode);
   }
-
-  for (int i = 0; i < 6; i++) {
-    uint8_t newCode = keycode[i];
-    if (newCode == 0 || newCode == 0x47) continue;
-    bool wasHeld = false;
-    for (int j = 0; j < 6; j++) {
-      if (prevKeys[j] == newCode) { wasHeld = true; break; }
-    }
-    if (!wasHeld) keyboard->keyPress(newCode);
-  }
-  memcpy(prevKeys, keycode, 6);
 }
 
 void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   usbActive = true;
   if (!compositeHID.isConnected()) return;
 
-  if (buttons & 0x01) mouse->mousePress(MOUSE_LOGICAL_LEFT_BUTTON);
-  else                mouse->mouseRelease(MOUSE_LOGICAL_LEFT_BUTTON);
-
-  if (buttons & 0x02) mouse->mousePress(MOUSE_LOGICAL_RIGHT_BUTTON);
-  else                mouse->mouseRelease(MOUSE_LOGICAL_RIGHT_BUTTON);
-
-  if (buttons & 0x04) mouse->mousePress(0x04);
-  else                mouse->mouseRelease(0x04);
+  // Only send button press/release when button state actually changes (eliminates phantom right-clicks)
+  uint8_t changed = buttons ^ prevMouseButtons;
+  if (changed & 0x01) {
+    if (buttons & 0x01) mouse->mousePress(MOUSE_LOGICAL_LEFT_BUTTON);
+    else                mouse->mouseRelease(MOUSE_LOGICAL_LEFT_BUTTON);
+  }
+  if (changed & 0x02) {
+    if (buttons & 0x02) mouse->mousePress(MOUSE_LOGICAL_RIGHT_BUTTON);
+    else                mouse->mouseRelease(MOUSE_LOGICAL_RIGHT_BUTTON);
+  }
+  if (changed & 0x04) {
+    if (buttons & 0x04) mouse->mousePress(0x04);
+    else                mouse->mouseRelease(0x04);
+  }
+  prevMouseButtons = buttons;
 
   if (dx != 0 || dy != 0) {
     mouse->mouseMove(dx, dy, 0, 0);
@@ -268,6 +254,7 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   if (wheel != 0) {
     mouse->mouseMove(0, 0, wheel, 0);
   }
+  mouse->sendMouseReport();
 }
 void setPsxPinModes() {
   pinMode(PIN_PSX_DAT, INPUT_PULLUP);
@@ -474,7 +461,7 @@ void setup() {
   keyboard = new KeyboardDevice(kbConfig);
 
   MouseConfiguration mouseConfig;
-  mouseConfig.setAutoReport(true);
+  mouseConfig.setAutoReport(false);
   mouse = new MouseDevice(mouseConfig);
 
   compositeHID.addDevice(keyboard);
@@ -486,9 +473,7 @@ void setup() {
   compositeHID.begin();
 
   usbHost.onKeyboard([](const auto& event) {
-    uint8_t keys[6] = {0};
-    if (event.pressed) keys[0] = event.keycode;
-    processKeyboardReport(event.modifiers, keys);
+    handleSingleKeyEvent(event.modifiers, event.keycode, event.pressed);
   });
 
   usbHost.onMouse([](const auto& event) {
