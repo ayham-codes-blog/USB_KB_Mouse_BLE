@@ -441,6 +441,7 @@ void updateGamepadBle() {
 
   gamepad->setRightThumb(formatAxis(psxData[5]), formatAxis(psxData[6]));
   gamepad->setLeftThumb(formatAxis(psxData[7]), formatAxis(psxData[8]));
+  gamepad->sendGamepadReport();
 }
 
 void setup() {
@@ -459,7 +460,7 @@ void setup() {
   mouse = new MouseDevice(mouseConfig);
 
   GamepadConfiguration padConfig;
-  padConfig.setAutoReport(true);
+  padConfig.setAutoReport(false);
   padConfig.setAxesMin(-32767);
   padConfig.setAxesMax(32767);
   gamepad = new GamepadDevice(padConfig);
