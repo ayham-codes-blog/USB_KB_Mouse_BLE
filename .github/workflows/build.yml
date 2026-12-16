@@ -28,12 +28,13 @@ jobs:
           mkdir -p ~/Arduino/libraries
           git clone https://github.com/Mystfit/ESP32-BLE-CompositeHID.git ~/Arduino/libraries/ESP32-BLE-CompositeHID
 
-      - name: Compile All-in-One Binary
-        run: |
-          arduino-cli compile \
-            --fqbn esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi \
-            --output-dir ./build \
-            ./USB_KB_Mouse_BLE
+            - name: Compile All-in-One Binary
+              run: |
+                grep -rn "virtual " ~/Arduino/libraries/EspUsbHost/ || true
+                arduino-cli compile \
+                  --fqbn esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi \
+                  --output-dir ./build \
+                  ./USB_KB_Mouse_BLE
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
