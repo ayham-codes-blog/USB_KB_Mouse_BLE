@@ -7,7 +7,6 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include <NimBLEDevice.h>
-#include "host/ble_hs.h"
 
 extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
   return 0;
@@ -478,13 +477,13 @@ void setup() {
   mouseConfig.setAutoReport(true);
   mouse = new MouseDevice(mouseConfig);
 
-    compositeHID.addDevice(keyboard);
+  compositeHID.addDevice(keyboard);
   compositeHID.addDevice(mouse);
   compositeHID.begin();
 
   // Assign permanent Static Random BLE MAC so Tab S8+ keeps both devices paired
-  uint8_t rndAddr[6] = {0x9A, 0x78, 0x56, 0x34, 0x12, 0xD2}; // Top 2 bits of last byte = 11 (Static Random)
-  ble_hs_id_set_rnd(rndAddr);
+  uint8_t rndAddr[6] = {0x9A, 0x78, 0x56, 0x34, 0x12, 0xD2};
+  NimBLEDevice::setRandomAddress(NimBLEAddress(rndAddr, BLE_ADDR_RANDOM));
   NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
   NimBLEDevice::getAdvertising()->stop();
   NimBLEDevice::getAdvertising()->start();
