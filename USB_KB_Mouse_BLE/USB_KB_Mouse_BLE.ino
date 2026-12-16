@@ -7,6 +7,9 @@
 #include <GamepadDevice.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
+  return 0;
+}
 
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_ILI9341 _panel;
