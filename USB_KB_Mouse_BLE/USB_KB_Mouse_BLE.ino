@@ -257,8 +257,8 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   if (buttons & 0x02) mouse->mousePress(MOUSE_LOGICAL_RIGHT_BUTTON);
   else                mouse->mouseRelease(MOUSE_LOGICAL_RIGHT_BUTTON);
 
-  if (buttons & 0x04) mouse->mousePress(MOUSE_LOGICAL_OPTIONAL_BUTTON_1);
-  else                mouse->mouseRelease(MOUSE_LOGICAL_OPTIONAL_BUTTON_1);
+    if (buttons & 0x04) mouse->mousePress(MOUSE_LOGICAL_MIDDLE_BUTTON);
+  else                mouse->mouseRelease(MOUSE_LOGICAL_MIDDLE_BUTTON);
 
   if (dx != 0 || dy != 0 || wheel != 0) {
     mouse->mouseMove(dx, dy, wheel, 0);
@@ -267,17 +267,19 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
 
 class MyUsbHost : public EspUsbHost {
 public:
-  void onReceive(const usb_transfer_t *transfer) override {
+  void onKeyboard(hid_keyboard_report_t report, hid_keyboard_report_t last_report) {
+    processKeyboardReport(report.modifier, report.keycode);
+  }
+  void onMouse(hid_mouse_report_t report, uint8_t last_report) {
+    processMouseReport(report.buttons, report.x, report.y, report.wheel);
+  }
+  void onReceive(const usb_transfer_t *transfer) {
     if (!transfer || !transfer->data_buffer || transfer->actual_num_bytes < 3) return;
     const uint8_t *buf = transfer->data_buffer;
     size_t len = transfer->actual_num_bytes;
-
-    // Standard 8-byte Boot Keyboard Report
     if (len == 8) {
       processKeyboardReport(buf[0], &buf[2]);
-    }
-    // Standard 3-to-7-byte Boot/HID Mouse Report (buttons, dx, dy, [wheel])
-    else if (len >= 3 && len <= 7) {
+    } else if (len >= 3 && len <= 7) {
       int8_t wheel = (len >= 4) ? (int8_t)buf[3] : 0;
       processMouseReport(buf[0], (int8_t)buf[1], (int8_t)buf[2], wheel);
     }
