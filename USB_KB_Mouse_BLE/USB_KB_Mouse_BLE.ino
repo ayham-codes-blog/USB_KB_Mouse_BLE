@@ -498,8 +498,6 @@ void setup() {
 }
 
 void loop() {
-  usbHost.task();
-
   bool btNow = compositeHID.isConnected();
   if (btNow != lastBleConn || usbActive != lastUsbActive) {
     manualWake = false;
