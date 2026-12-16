@@ -560,6 +560,7 @@ void syncPadAsPlayer2Keys(uint32_t activeMask) {
   padSentMask32 = activeMask;
 }
 
+extern "C++" {
 void setup() {
   tft.init();
   tft.setRotation(3);
@@ -639,4 +640,5 @@ void loop() {
     }
   }
   delay(2);
+}
 }
