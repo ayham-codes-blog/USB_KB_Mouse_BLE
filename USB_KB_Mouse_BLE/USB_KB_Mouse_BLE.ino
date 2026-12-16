@@ -325,14 +325,13 @@ void hid_host_device_event(hid_host_device_handle_t hid_device_handle,
       .callback = hid_host_interface_callback,
       .callback_arg = NULL
     };
-    if (hid_host_device_open(hid_device_handle, &dev_config) == ESP_OK) {
+        if (hid_host_device_open(hid_device_handle, &dev_config) == ESP_OK) {
       hid_host_dev_params_t dev_params;
       if (hid_host_device_get_params(hid_device_handle, &dev_params) == ESP_OK) {
-        if (dev_params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
+        if (dev_params.sub_class == HID_SUBCLASS_BOOT_INTERFACE &&
+            dev_params.proto == HID_PROTOCOL_KEYBOARD) {
           hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_BOOT);
-          if (dev_params.proto == HID_PROTOCOL_KEYBOARD) {
-            hid_class_request_set_idle(hid_device_handle, 0, 0);
-          }
+          hid_class_request_set_idle(hid_device_handle, 0, 0);
         }
       }
       hid_host_device_start(hid_device_handle);
@@ -576,7 +575,6 @@ void setup() {
   esp_iface_mac_addr_set(bleMac, ESP_MAC_BT);
 
   compositeHID.begin();
-  NimBLEDevice::setSecurityAuth(false, false, false);
 
   startNativeUsbHost();
   pollController();
@@ -584,6 +582,11 @@ void setup() {
 }
 
 void loop() {
+  static bool bleAuthConfigured = false;
+  if (!bleAuthConfigured && millis() > 600) {
+    bleAuthConfigured = true;
+    NimBLEDevice::setSecurityAuth(false, false, false);
+  }
   if (menuReturnRequested) {
     menuReturnRequested = false;
     keyboard->resetKeys();
