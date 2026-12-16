@@ -7,6 +7,7 @@
 #include <GamepadDevice.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+
 extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
   return 0;
 }
@@ -59,6 +60,7 @@ BleCompositeHID compositeHID("ESP32 All-in-One HID", "Espressif", 100);
 KeyboardDevice* keyboard;
 MouseDevice* mouse;
 GamepadDevice* gamepad;
+EspUsbHost usbHost;
 
 // Shared PS1 + Sega Pins
 const byte PIN_PSX_DAT  = 15; // Also Sega Pin 1 (White - Up / Z)
@@ -267,29 +269,6 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
     mouse->mouseMove(dx, dy, wheel, 0);
   }
 }
-
-class MyUsbHost : public EspUsbHost {
-public:
-  void onKeyboard(hid_keyboard_report_t report, hid_keyboard_report_t last_report) {
-    processKeyboardReport(report.modifier, report.keycode);
-  }
-  void onMouse(hid_mouse_report_t report, uint8_t last_report) {
-    processMouseReport(report.buttons, report.x, report.y, report.wheel);
-  }
-  void onReceive(const usb_transfer_t *transfer) {
-    if (!transfer || !transfer->data_buffer || transfer->actual_num_bytes < 3) return;
-    const uint8_t *buf = transfer->data_buffer;
-    size_t len = transfer->actual_num_bytes;
-    if (len == 8) {
-      processKeyboardReport(buf[0], &buf[2]);
-    } else if (len >= 3 && len <= 7) {
-      int8_t wheel = (len >= 4) ? (int8_t)buf[3] : 0;
-      processMouseReport(buf[0], (int8_t)buf[1], (int8_t)buf[2], wheel);
-    }
-  }
-};
-
-MyUsbHost usbHost;
 void setPsxPinModes() {
   pinMode(PIN_PSX_DAT, INPUT_PULLUP);
   pinMode(PIN_PSX_CMD, OUTPUT);
@@ -461,7 +440,6 @@ void updateGamepadBle() {
 
   gamepad->setRightThumb(formatAxis(psxData[5]), formatAxis(psxData[6]));
   gamepad->setLeftThumb(formatAxis(psxData[7]), formatAxis(psxData[8]));
-  gamepad->sendGamepadReport();
 }
 
 void setup() {
@@ -477,7 +455,7 @@ void setup() {
   mouse = new MouseDevice(mouseConfig);
 
   GamepadConfiguration padConfig;
-  padConfig.setAutoReport(false);
+  padConfig.setAutoReport(true);
   padConfig.setAxesMin(-32767);
   padConfig.setAxesMax(32767);
   gamepad = new GamepadDevice(padConfig);
@@ -486,6 +464,15 @@ void setup() {
   compositeHID.addDevice(mouse);
   compositeHID.addDevice(gamepad);
   compositeHID.begin();
+
+  // Register EspUsbHost 2.x callbacks
+  usbHost.onKeyboard([](hid_keyboard_report_t report, hid_keyboard_report_t last_report) {
+    processKeyboardReport(report.modifier, report.keycode);
+  });
+
+  usbHost.onMouse([](hid_mouse_report_t report, uint8_t last_report) {
+    processMouseReport(report.buttons, report.x, report.y, report.wheel);
+  });
 
   usbHost.begin();
   pollController();
