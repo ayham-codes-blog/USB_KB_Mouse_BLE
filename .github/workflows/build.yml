@@ -23,14 +23,15 @@ jobs:
           arduino-cli core install esp32:esp32@3.1.1
           arduino-cli lib install "LovyanGFX"
           arduino-cli lib install "NimBLE-Arduino"
-          arduino-cli lib install "EspUsbHost"
           arduino-cli lib install "Callback"
           mkdir -p ~/Arduino/libraries
           git clone https://github.com/Mystfit/ESP32-BLE-CompositeHID.git ~/Arduino/libraries/ESP32-BLE-CompositeHID
-
+          git clone --depth 1 https://github.com/espressif/esp-usb.git /tmp/esp-usb
+          cp -r /tmp/esp-usb/host/class/hid/usb_host_hid/include/* ./USB_KB_Mouse_BLE/
+          cp /tmp/esp-usb/host/class/hid/usb_host_hid/*.c ./USB_KB_Mouse_BLE/
+          
       - name: Compile All-in-One Binary
         run: |
-          grep -rn "virtual " ~/Arduino/libraries/EspUsbHost/ || true
           arduino-cli compile \
             --fqbn esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi \
             --output-dir ./build \
