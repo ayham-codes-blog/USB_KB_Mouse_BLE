@@ -471,7 +471,7 @@ void setup() {
 
     // Register EspUsbHost 2.11.1 event callbacks
   usbHost.onKeyboard([](const auto& event) {
-    processKeyboardReport(event.modifier, event.keycode);
+    processKeyboardReport(event.modifiers, event.keycode);
   });
 
   usbHost.onMouse([](const auto& event) {
