@@ -4,7 +4,6 @@
 #include <BleCompositeHID.h>
 #include <KeyboardDevice.h>
 #include <MouseDevice.h>
-#include <GamepadDevice.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_mac.h"
@@ -56,11 +55,10 @@ public:
 
 LGFX tft;
 
-// Composite BLE Devices (Simultaneous Keyboard + Mouse + Gamepad)
-BleCompositeHID compositeHID("ESP32 All-in-One HID", "Espressif", 100);
+// Pure Keyboard + Mouse Composite BLE (Preserves real WASD / Shift / Ctrl keys on Android)
+BleCompositeHID compositeHID("ESP32 Dual-Player KB/Mouse", "Espressif", 100);
 KeyboardDevice* keyboard;
 MouseDevice* mouse;
-GamepadDevice* gamepad;
 EspUsbHost usbHost;
 
 // Shared PS1 + Sega Pins
@@ -75,25 +73,32 @@ const byte PIN_SEGA_CS  = 6;  // Sega Pin 9 (Grey - C / Start)
 uint8_t psxData[9];
 uint16_t btnCurr = 0;
 uint16_t btnPrev = 0;
+uint32_t btnCurr32 = 0;
+uint32_t btnPrev32 = 0;
+uint32_t padSentMask32 = 0;
 int padType = 0; // 0 = None, 1 = PS1 / Wireless, 2 = Sega 6-Button
 int lastPadType = -1;
 
-#define BTN_SELECT   (1 << 0)
-#define BTN_L3       (1 << 1)
-#define BTN_R3       (1 << 2)
-#define BTN_START    (1 << 3)
-#define BTN_UP       (1 << 4)
-#define BTN_RIGHT    (1 << 5)
-#define BTN_DOWN     (1 << 6)
-#define BTN_LEFT     (1 << 7)
-#define BTN_L2       (1 << 8)
-#define BTN_R2       (1 << 9)
-#define BTN_L1       (1 << 10)
-#define BTN_R1       (1 << 11)
-#define BTN_TRIANGLE (1 << 12)
-#define BTN_CIRCLE   (1 << 13)
-#define BTN_CROSS    (1 << 14)
-#define BTN_SQUARE   (1 << 15)
+#define BTN_SELECT   (1UL << 0)
+#define BTN_L3       (1UL << 1)
+#define BTN_R3       (1UL << 2)
+#define BTN_START    (1UL << 3)
+#define BTN_UP       (1UL << 4)
+#define BTN_RIGHT    (1UL << 5)
+#define BTN_DOWN     (1UL << 6)
+#define BTN_LEFT     (1UL << 7)
+#define BTN_L2       (1UL << 8)
+#define BTN_R2       (1UL << 9)
+#define BTN_L1       (1UL << 10)
+#define BTN_R1       (1UL << 11)
+#define BTN_TRIANGLE (1UL << 12)
+#define BTN_CIRCLE   (1UL << 13)
+#define BTN_CROSS    (1UL << 14)
+#define BTN_SQUARE   (1UL << 15)
+#define BTN_RS_UP    (1UL << 16)
+#define BTN_RS_DOWN  (1UL << 17)
+#define BTN_RS_LEFT  (1UL << 18)
+#define BTN_RS_RIGHT (1UL << 19)
 
 bool usbActive = false;
 bool lastUsbActive = false;
@@ -126,19 +131,17 @@ void drawStatusScreen(bool keepAwake) {
   tft.setBrightness(160);
   tft.fillScreen(TFT_BLACK);
 
-  // Header
   tft.fillRect(0, 0, 320, 36, TFT_NAVY);
   tft.setTextSize(2);
   tft.setTextColor(TFT_WHITE, TFT_NAVY);
   tft.setCursor(16, 10);
-  tft.println("ALL-IN-ONE BLE BRIDGE");
+  tft.println("2P PURE KB & MOUSE BLE");
 
   bool btConn = compositeHID.isConnected();
   lastBleConn = btConn;
   lastUsbActive = usbActive;
   lastPadType = padType;
 
-  // Status Cards
   tft.setTextSize(2);
   tft.setCursor(18, 50);
   tft.setTextColor(btConn ? TFT_GREEN : TFT_ORANGE, TFT_BLACK);
@@ -146,21 +149,20 @@ void drawStatusScreen(bool keepAwake) {
 
   tft.setCursor(18, 80);
   tft.setTextColor(usbActive ? TFT_GREEN : TFT_CYAN, TFT_BLACK);
-  tft.println(usbActive ? "USB: KB & MOUSE ACTIVE" : "USB: Hub Ready");
+  tft.println(usbActive ? "P1 : USB KB & MOUSE ON" : "P1 : USB Hub Ready");
 
   tft.setCursor(18, 110);
   if (padType == 1) {
     tft.setTextColor(TFT_GREEN, TFT_BLACK);
-    tft.println("PAD: PS1 / WIRELESS");
+    tft.println("P2 : PS1 (IJKL + 7890)");
   } else if (padType == 2) {
     tft.setTextColor(TFT_GREEN, TFT_BLACK);
-    tft.println("PAD: SEGA 6-BUTTON");
+    tft.println("P2 : SEGA (IJKL + ;'.,)");
   } else {
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    tft.println("PAD: None (Optional)");
+    tft.println("P2 : No Pad Connected");
   }
 
-  // Footer Shortcuts
   tft.drawFastHLine(16, 145, 288, TFT_DARKGREY);
   tft.setTextSize(1);
   tft.setTextColor(TFT_YELLOW, TFT_BLACK);
@@ -192,7 +194,6 @@ void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
   bool ctrl = (modifier & 0x11) != 0;
   bool alt  = (modifier & 0x44) != 0;
 
-  // Check newly pressed keys for shortcuts
   for (int i = 0; i < 6; i++) {
     uint8_t code = keycode[i];
     if (code == 0) continue;
@@ -201,12 +202,10 @@ void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
       if (prevKeys[j] == code) { wasHeld = true; break; }
     }
     if (!wasHeld) {
-      // Ctrl + Alt + Esc -> Return to Boot Menu
       if (ctrl && alt && code == 0x29) {
         keyboard->resetKeys();
         returnToBootMenu();
       }
-      // Scroll Lock (0x47) -> Toggle Screen On/Off
       if (code == 0x47) {
         toggleScreenManual();
       }
@@ -219,7 +218,6 @@ void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
     return;
   }
 
-  // Sync Modifiers
   for (int i = 0; i < 8; i++) {
     uint8_t bit = (1 << i);
     bool nowOn  = (modifier & bit);
@@ -229,7 +227,6 @@ void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
   }
   prevMod = modifier;
 
-  // Release old keys
   for (int i = 0; i < 6; i++) {
     uint8_t oldCode = prevKeys[i];
     if (oldCode == 0 || oldCode == 0x47) continue;
@@ -240,7 +237,6 @@ void processKeyboardReport(uint8_t modifier, const uint8_t* keycode) {
     if (!stillHeld) keyboard->keyRelease(oldCode);
   }
 
-  // Press new keys
   for (int i = 0; i < 6; i++) {
     uint8_t newCode = keycode[i];
     if (newCode == 0 || newCode == 0x47) continue;
@@ -266,8 +262,11 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   if (buttons & 0x04) mouse->mousePress(0x04);
   else                mouse->mouseRelease(0x04);
 
-  if (dx != 0 || dy != 0 || wheel != 0) {
-    mouse->mouseMove(dx, dy, wheel, 0);
+  if (dx != 0 || dy != 0) {
+    mouse->mouseMove(dx, dy, 0, 0);
+  }
+  if (wheel != 0) {
+    mouse->mouseMove(0, 0, wheel, 0);
   }
 }
 void setPsxPinModes() {
@@ -327,7 +326,23 @@ bool tryPsxPoll() {
   digitalWrite(PIN_PSX_ATT, HIGH);
 
   if (psxData[2] == 0x5A) {
-    btnCurr = ~((uint16_t)psxData[3] | ((uint16_t)psxData[4] << 8));
+    uint16_t rawBtn = ~((uint16_t)psxData[3] | ((uint16_t)psxData[4] << 8));
+    btnCurr = rawBtn;
+    btnCurr32 = rawBtn;
+
+    if ((psxData[1] & 0xF0) == 0x70) {
+      // Left Analog Stick -> D-Pad (I, K, J, L)
+      if (psxData[8] < 60)  btnCurr32 |= BTN_UP;
+      if (psxData[8] > 195) btnCurr32 |= BTN_DOWN;
+      if (psxData[7] < 60)  btnCurr32 |= BTN_LEFT;
+      if (psxData[7] > 195) btnCurr32 |= BTN_RIGHT;
+
+      // Right Analog Stick -> Dedicated Keys (7, 8, 9, 0)
+      if (psxData[6] < 60)  btnCurr32 |= BTN_RS_UP;
+      if (psxData[6] > 195) btnCurr32 |= BTN_RS_DOWN;
+      if (psxData[5] < 60)  btnCurr32 |= BTN_RS_LEFT;
+      if (psxData[5] > 195) btnCurr32 |= BTN_RS_RIGHT;
+    }
     return true;
   }
   return false;
@@ -391,9 +406,11 @@ bool trySegaPoll() {
 
 int pollController() {
   btnPrev = btnCurr;
+  btnPrev32 = btnCurr32;
   if (tryPsxPoll()) { padType = 1; return 1; }
-  if (trySegaPoll()) { padType = 2; return 2; }
+  if (trySegaPoll()) { btnCurr32 = btnCurr; padType = 2; return 2; }
   btnCurr = 0;
+  btnCurr32 = 0;
   padType = 0;
   return 0;
 }
@@ -401,51 +418,53 @@ int pollController() {
 bool btnPressed(uint16_t mask) { return (btnCurr & mask) != 0; }
 bool btnJustPressed(uint16_t mask) { return (btnCurr & mask) && !(btnPrev & mask); }
 
-int16_t formatAxis(byte val) {
-  int diff = (int)val - 128;
-  if (abs(diff) < 12) return 0;
-  if (diff < -127) diff = -127;
-  if (diff > 127) diff = 127;
-  return (int16_t)(diff * 258);
-}
+// Maps all 16 PS1/Sega buttons + 4 Right Analog Stick directions to right-side keyboard HID keycodes
+struct PadKeyBind {
+  uint32_t btnMask;
+  uint8_t  hidKey;
+};
 
-void updateGamepadBle() {
-  btnPressed(BTN_CROSS)    ? gamepad->press(BUTTON_1) : gamepad->release(BUTTON_1);
-  btnPressed(BTN_CIRCLE)   ? gamepad->press(BUTTON_2) : gamepad->release(BUTTON_2);
-  btnPressed(BTN_SQUARE)   ? gamepad->press(BUTTON_3) : gamepad->release(BUTTON_3);
-  btnPressed(BTN_TRIANGLE) ? gamepad->press(BUTTON_4) : gamepad->release(BUTTON_4);
-  btnPressed(BTN_L1)       ? gamepad->press(BUTTON_5) : gamepad->release(BUTTON_5);
-  btnPressed(BTN_R1)       ? gamepad->press(BUTTON_6) : gamepad->release(BUTTON_6);
-  btnPressed(BTN_L2)       ? gamepad->press(BUTTON_7) : gamepad->release(BUTTON_7);
-  btnPressed(BTN_R2)       ? gamepad->press(BUTTON_8) : gamepad->release(BUTTON_8);
-  btnPressed(BTN_SELECT)   ? gamepad->press(BUTTON_9) : gamepad->release(BUTTON_9);
-  btnPressed(BTN_START)    ? gamepad->press(BUTTON_10): gamepad->release(BUTTON_10);
-  btnPressed(BTN_L3)       ? gamepad->press(BUTTON_11): gamepad->release(BUTTON_11);
-  btnPressed(BTN_R3)       ? gamepad->press(BUTTON_12): gamepad->release(BUTTON_12);
+const PadKeyBind p2Bindings[20] = {
+  { BTN_UP,       0x0C }, // 'i'
+  { BTN_DOWN,     0x0E }, // 'k'
+  { BTN_LEFT,     0x0D }, // 'j'
+  { BTN_RIGHT,    0x0F }, // 'l'
+  { BTN_CROSS,    0x33 }, // ';'  (PS1 Cross / Sega A)
+  { BTN_CIRCLE,   0x34 }, // '\'' (PS1 Circle / Sega B)
+  { BTN_SQUARE,   0x36 }, // ','  (PS1 Square / Sega C)
+  { BTN_TRIANGLE, 0x37 }, // '.'  (PS1 Triangle / Sega X)
+  { BTN_L1,       0x18 }, // 'u'  (PS1 L1 / Sega Y)
+  { BTN_R1,       0x12 }, // 'o'  (PS1 R1 / Sega Z)
+  { BTN_L2,       0x13 }, // 'p'  (PS1 L2)
+  { BTN_R2,       0x2F }, // '['  (PS1 R2)
+  { BTN_SELECT,   0x30 }, // ']'  (PS1 Select / Sega Mode)
+  { BTN_START,    0x31 }, // '\'  (PS1 Start / Sega Start)
+  { BTN_L3,       0x38 }, // '/'  (PS1 L3)
+  { BTN_R3,       0x2E }, // '='  (PS1 R3)
+  { BTN_RS_UP,    0x24 }, // '7'  (PS1 Right Stick Up)
+  { BTN_RS_DOWN,  0x25 }, // '8'  (PS1 Right Stick Down)
+  { BTN_RS_LEFT,  0x26 }, // '9'  (PS1 Right Stick Left)
+  { BTN_RS_RIGHT, 0x27 }  // '0'  (PS1 Right Stick Right)
+};
 
-  uint8_t hat = DPAD_CENTERED;
-  bool up = btnPressed(BTN_UP);
-  bool down = btnPressed(BTN_DOWN);
-  bool left = btnPressed(BTN_LEFT);
-  bool right = btnPressed(BTN_RIGHT);
+void syncPadAsPlayer2Keys(uint32_t activeMask) {
+  for (int i = 0; i < 20; i++) {
+    uint32_t bit = p2Bindings[i].btnMask;
+    uint8_t  key = p2Bindings[i].hidKey;
+    bool nowOn  = (activeMask & bit) != 0;
+    bool prevOn = (padSentMask32 & bit) != 0;
 
-  if (up && right) hat = DPAD_UP_RIGHT;
-  else if (up && left) hat = DPAD_UP_LEFT;
-  else if (down && right) hat = DPAD_DOWN_RIGHT;
-  else if (down && left) hat = DPAD_DOWN_LEFT;
-  else if (up) hat = DPAD_UP;
-  else if (down) hat = DPAD_DOWN;
-  else if (left) hat = DPAD_LEFT;
-  else if (right) hat = DPAD_RIGHT;
-  gamepad->setHat1(hat);
-
-  gamepad->setRightThumb(formatAxis(psxData[5]), formatAxis(psxData[6]));
-  gamepad->setLeftThumb(formatAxis(psxData[7]), formatAxis(psxData[8]));
-  gamepad->sendGamepadReport();
+    if (nowOn && !prevOn) {
+      keyboard->keyPress(key);
+    } else if (!nowOn && prevOn) {
+      keyboard->keyRelease(key);
+    }
+  }
+  padSentMask32 = activeMask;
 }
 
 void setup() {
-  uint8_t customMac[6] = {0x32, 0xAE, 0xA4, 0x07, 0x0D, 0x66};
+  uint8_t customMac[6] = {0x32, 0xAE, 0xA4, 0x07, 0x0D, 0x77};
   esp_base_mac_addr_set(customMac);
 
   tft.init();
@@ -459,18 +478,10 @@ void setup() {
   mouseConfig.setAutoReport(true);
   mouse = new MouseDevice(mouseConfig);
 
-  GamepadConfiguration padConfig;
-  padConfig.setAutoReport(false);
-  padConfig.setAxesMin(-32767);
-  padConfig.setAxesMax(32767);
-  gamepad = new GamepadDevice(padConfig);
-
   compositeHID.addDevice(keyboard);
   compositeHID.addDevice(mouse);
-  compositeHID.addDevice(gamepad);
   compositeHID.begin();
 
-      // Register EspUsbHost 2.11.1 event callbacks
   usbHost.onKeyboard([](const auto& event) {
     uint8_t keys[6] = {0};
     if (event.pressed) keys[0] = event.keycode;
@@ -487,6 +498,8 @@ void setup() {
 }
 
 void loop() {
+  usbHost.task();
+
   bool btNow = compositeHID.isConnected();
   if (btNow != lastBleConn || usbActive != lastUsbActive) {
     manualWake = false;
@@ -498,7 +511,6 @@ void loop() {
     tft.setBrightness(0);
   }
 
-  // Poll PS1/Sega controller every 10ms (100Hz)
   static unsigned long lastPadPoll = 0;
   if (millis() - lastPadPoll >= 10) {
     lastPadPoll = millis();
@@ -510,21 +522,22 @@ void loop() {
     }
 
     if (currentPad > 0) {
-      // Toggle screen: PS1 (SELECT + TRIANGLE) or Sega (MODE + X)
       if (btnPressed(BTN_SELECT) && btnJustPressed(BTN_TRIANGLE)) {
         toggleScreenManual();
       }
 
-      // Return to Boot Menu: PS1 (SEL+ST+L1+R1) or Sega (ST+MODE+A+C)
       bool exitPsx  = (currentPad == 1 && btnPressed(BTN_SELECT) && btnPressed(BTN_START) && btnPressed(BTN_L1) && btnPressed(BTN_R1));
       bool exitSega = (currentPad == 2 && btnPressed(BTN_SELECT) && btnPressed(BTN_START) && btnPressed(BTN_CROSS) && btnPressed(BTN_SQUARE));
       if (exitPsx || exitSega) {
+        if (btNow) syncPadAsPlayer2Keys(0);
         returnToBootMenu();
       }
 
       if (btNow) {
-        updateGamepadBle();
+        syncPadAsPlayer2Keys(btnCurr32);
       }
+    } else if (padSentMask32 != 0 && btNow) {
+      syncPadAsPlayer2Keys(0);
     }
   }
   delay(2);
