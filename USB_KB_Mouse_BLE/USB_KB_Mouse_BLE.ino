@@ -7,16 +7,13 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_mac.h"
-
-extern "C" {
 #include "usb/usb_host.h"
 #include "usb/hid_host.h"
 #include "usb/hid_usage_keyboard.h"
 #include "usb/hid_usage_mouse.h"
 
-int lwip_hook_ip6_input(void *pbuf, void *netif) {
+extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
   return 0;
-}
 }
 
 class LGFX : public lgfx::LGFX_Device {
@@ -560,7 +557,6 @@ void syncPadAsPlayer2Keys(uint32_t activeMask) {
   padSentMask32 = activeMask;
 }
 
-extern "C++" {
 void setup() {
   tft.init();
   tft.setRotation(3);
@@ -640,5 +636,4 @@ void loop() {
     }
   }
   delay(2);
-}
 }
