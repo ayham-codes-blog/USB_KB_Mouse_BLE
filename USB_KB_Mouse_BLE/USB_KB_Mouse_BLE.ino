@@ -7,8 +7,6 @@
 #include <GamepadDevice.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
-#include "esp_ota_ops.h"
-#include "esp_partition.h"
 #include "esp_mac.h"
 
 extern "C" int lwip_hook_ip6_input(void *pbuf, void *netif) {
