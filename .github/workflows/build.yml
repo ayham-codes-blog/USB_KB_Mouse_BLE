@@ -24,6 +24,7 @@ jobs:
           arduino-cli lib install "LovyanGFX"
           arduino-cli lib install "NimBLE-Arduino"
           arduino-cli lib install "EspUsbHost"
+          arduino-cli lib install "Callback"
           mkdir -p ~/Arduino/libraries
           git clone https://github.com/Mystfit/ESP32-BLE-CompositeHID.git ~/Arduino/libraries/ESP32-BLE-CompositeHID
 
