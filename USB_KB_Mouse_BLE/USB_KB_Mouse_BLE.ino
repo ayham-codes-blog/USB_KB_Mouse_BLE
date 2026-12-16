@@ -257,8 +257,8 @@ void processMouseReport(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
   if (buttons & 0x02) mouse->mousePress(MOUSE_LOGICAL_RIGHT_BUTTON);
   else                mouse->mouseRelease(MOUSE_LOGICAL_RIGHT_BUTTON);
 
-    if (buttons & 0x04) mouse->mousePress(MOUSE_LOGICAL_MIDDLE_BUTTON);
-  else                mouse->mouseRelease(MOUSE_LOGICAL_MIDDLE_BUTTON);
+  if (buttons & 0x04) mouse->mousePress((MouseLogicalButton)0x04);
+  else                mouse->mouseRelease((MouseLogicalButton)0x04);
 
   if (dx != 0 || dy != 0 || wheel != 0) {
     mouse->mouseMove(dx, dy, wheel, 0);
